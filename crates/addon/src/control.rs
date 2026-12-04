@@ -1,4 +1,4 @@
-//! Serve framework Python control requests as one JSON object per packet.
+//! Serve control client requests as one JSON object per packet.
 //! The client controls windows and receives remote actions and window events
 //! through the protocol in docs/protocol.md.
 

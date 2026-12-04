@@ -9,7 +9,7 @@
   </requires>
   <extension point="kodi.vfs" protocols="orieldisplay" extensions="" files="true" directories="false" filedirectories="false" library_linux="vfs.oriel.display.so"/>
   <extension point="xbmc.addon.metadata">
-    <summary lang="en_GB">Draws Oriel apps' pages in Kodi's own GUI frame, over video.</summary>
+    <summary lang="en_GB">Draws external renderer frames in Kodi's GUI while browsing and over video.</summary>
     <platform>linux-aarch64</platform>
     <license>GPL-3.0-or-later</license>
     <source>https://github.com/GR3ee3N/oriel-display</source>

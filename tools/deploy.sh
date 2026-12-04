@@ -3,7 +3,7 @@
 # by disabling and reenabling it, which closes its windows.
 set -eu
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-BOX="${BOX:?set BOX to your box, e.g. BOX=root@coreelec.local}"
+BOX="${BOX:?set BOX to your box, e.g. BOX=root@YOUR_BOX_ADDRESS}"
 [ "$#" -eq 0 ] || { echo "usage: tools/deploy.sh" >&2; exit 2; }
 ADDONS=/storage/.kodi/addons
 ID=vfs.oriel.display

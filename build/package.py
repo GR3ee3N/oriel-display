@@ -61,7 +61,7 @@ def package(runtime, licenses, source, destination, version, devkit_ref):
     (addon / "SOURCE.txt").write_text(url + "\n")
     zip_name = f"{ID}-{version}.zip"
     zip_tree(addon, files / zip_name)
-    # Publish the standalone protocol crate for framework shell builds.
+    # Publish the standalone protocol crate for producer builds.
     with tarfile.open(files / f"oriel-display-{version}-protocol.tar.xz", "w:xz") as archive:
         archive.add(runtime / "protocol", arcname="protocol")
     shutil.copytree(licenses, source / "licenses")

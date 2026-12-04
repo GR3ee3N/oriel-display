@@ -1,14 +1,14 @@
-//! Draw Oriel pages in Kodi GUI windows. Framework Python controls windows
-//! through the control socket; the framework shell sends WebKit buffers
-//! through the producer socket. See docs/protocol.md for both protocols.
+//! Draw dma-buf frames from an external renderer in Kodi GUI windows.
+//! A control client manages windows over the control socket; a producer
+//! sends frames over the producer socket. See docs/protocol.md for both protocols.
 //!
 //! Use kodi.vfs so Kodi loads the add-on at startup and keeps it available.
 //! Debug URLs are accessible through Python xbmcvfs.exists or JSON-RPC
 //! Files.GetFileDetails. Include a file component so xbmcvfs treats the URL
 //! as a file request:
 //!
-//! - `orieldisplay://pattern-1/go`: draw a test pattern; `-0` selects page buffers.
-//! - `orieldisplay://dirty-1/go`: redraw every GUI frame; `-0` redraws for page updates.
+//! - `orieldisplay://pattern-1/go`: draw a test pattern; `-0` selects producer frames.
+//! - `orieldisplay://dirty-1/go`: redraw every GUI frame; `-0` redraws when frames update.
 //! - `orieldisplay://timing-1/go`: measure GPU draw time; `-0` disables timing.
 //! - `orieldisplay://pacing-0/go`: disable display pacing; `-1` enables it.
 //!

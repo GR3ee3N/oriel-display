@@ -1,4 +1,4 @@
-//! Wire format for the framework shell and vfs.oriel.display over a Linux
+//! Wire format between a frame producer and vfs.oriel.display over a Linux
 //! abstract SOCK_SEQPACKET socket. Attach plane descriptors to [`kind::BUFFER`]
 //! packets using SCM_RIGHTS. See docs/protocol.md for the protocol contract.
 
@@ -32,9 +32,9 @@ pub mod kind {
     /// Add-on: refuse the protocol version, report the supported version in id,
     /// then close the connection.
     pub const REFUSED: u32 = 12;
-    /// Add-on: no window draws the page; rendering may pause.
+    /// Add-on: no window is drawing frames; rendering may pause.
     pub const HIDDEN: u32 = 13;
-    /// Add-on: a window is drawing the page.
+    /// Add-on: a window is drawing frames.
     pub const SHOWN: u32 = 14;
     /// Add-on: all windows closed and imports were dropped; resend BUFFER
     /// before selecting any buffer again.

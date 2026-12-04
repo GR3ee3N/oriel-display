@@ -3,17 +3,16 @@
 The add-on serves two Unix `SOCK_SEQPACKET` sockets in Linux's abstract
 namespace:
 
-- `oriel-display`: the framework shell sends WebKit buffers.
-- `oriel-display-control`: framework Python controls windows and receives
-  remote actions.
+- `oriel-display`: the producer (such as Oriel's Flutter embedder, WPE WebKit, or another renderer) sends dma-buf frames.
+- `oriel-display-control`: the control client (such as an app's Kodi Python add-on) manages windows and receives remote actions.
 
 `oriel-display-protocol` in `crates/protocol` defines the Rust wire format.
-Releases include a standalone crate archive for framework shell builds.
+Releases include a standalone crate archive for producer builds.
 
 Each socket serves one client at a time; later clients wait for it to
-disconnect. The first packet must contain a hello with the client's protocol
-version. The add-on accepts a matching version with its own hello, or
-refuses the handshake and closes the connection.
+disconnect. The first packet must arrive within 2 s and contain a hello with
+the client's protocol version. The add-on accepts a matching version with its
+own hello, or refuses the handshake and closes the connection.
 
 ## Producer
 
@@ -44,8 +43,8 @@ Message types:
 | 10 | `drawn` | add-on | Confirm the first GUI draw of buffer `id` after its `frame`; see the exceptions under Buffer lifecycle below. |
 | 11 | `released` | add-on | Confirm the GPU has finished reading buffer `id`; the producer may render into it again. |
 | 12 | `refused` | add-on | Reject the protocol version and close the connection; `id` contains the supported protocol version. |
-| 13 | `hidden` | add-on | No window is drawing the page; rendering may pause. |
-| 14 | `shown` | add-on | A window is drawing the page. |
+| 13 | `hidden` | add-on | No window is drawing frames; rendering may pause. |
+| 14 | `shown` | add-on | A window is drawing frames. |
 | 15 | `reset` | add-on | All windows closed: imports were dropped and held buffers released. Resend `buffer` for each buffer before displaying it again. |
 
 Buffer lifecycle:
@@ -61,12 +60,13 @@ Buffer lifecycle:
 - The previous buffer receives `released` after an EGL fence following its
   last draw signals completion. If fence creation fails, the add-on waits
   for GPU completion before releasing it.
-- Use premultiplied pixels and finish rendering before submitting a frame;
-  the add-on reads the selected buffer immediately.
+- Use premultiplied pixels in top-to-bottom row order and finish rendering
+  before submitting a frame; the add-on reads the selected buffer immediately.
 - Producer disconnection drops all held buffers.
 
-The shell keeps WebKit one frame ahead of Kodi. On `drawn`, it reports
-frame completion to WebKit and sends the next pending `frame`.
+A producer can prepare the next frame while Kodi draws the current one. Use
+`drawn` to pace frame submission and `released` to know when a buffer can be
+rendered into again.
 
 ## Control
 
@@ -79,11 +79,11 @@ To the add-on:
 | Message | Meaning |
 |---|---|
 | `{"hello": 1}` | Begin the handshake with the control protocol version. |
-| `{"open": "browse", "mark": PATH}` | Show the standalone browse window with the page over black. Centre the optional image at `PATH` until `started`. Kodi leaves this window when playback starts. |
-| `{"open": "player"}` | Show the page in a dialog over Kodi's fullscreen video. |
+| `{"open": "browse", "mark": PATH}` | Show the standalone browse window with frames drawn over black. Centre the optional image at `PATH` until `started`. Kodi leaves this window when playback starts. |
+| `{"open": "player"}` | Show frames in a dialog over Kodi's fullscreen video. |
 | `{"close": "browse"}`, `{"close": "player"}` | Close the named window. |
-| `{"started": true}` | Hide the startup mark after the page renders its first frame. |
-| `{"draw": false}`, `{"draw": true}` | Suspend or resume page drawing, such as while a Kodi dialog is open. Each client starts with drawing on. |
+| `{"started": true}` | Hide the startup mark after the producer renders its first frame. |
+| `{"draw": false}`, `{"draw": true}` | Suspend or resume frame drawing, such as while a Kodi dialog is open. Each client starts with drawing on. |
 
 From the add-on:
 
@@ -94,7 +94,7 @@ From the add-on:
 | `{"error": WHY, "message": MESSAGE}` | Report an unhandled message and its rejection reason. |
 | `{"window": "browse", "id": ID, "state": "opened"}` | Report an opened window with its Kodi window id. |
 | `{"window": "browse", "state": "closed"}` | Report window closure requested by the client or Kodi. |
-| `{"key": ACTION, "t": SECONDS, "kodi": BOOL}` | Report a Kodi action id, `CLOCK_MONOTONIC` timestamp and whether Kodi also handles it. Page keys are consumed except Kodi playback keys in the player dialog. Other actions, including volume and screenshots, reach Kodi. |
+| `{"key": ACTION, "t": SECONDS, "kodi": BOOL}` | Report a Kodi action id, `CLOCK_MONOTONIC` timestamp and whether Kodi also handles it. Navigation and app keys go only to the client (`kodi: false`), except playback keys in the player dialog. Those playback keys and global actions such as volume and screenshots also reach Kodi (`kodi: true`). |
 | `{"gone": true}` | Report add-on unload after requesting window closure. |
 
 Control disconnection schedules window closure on Kodi's GUI thread,
