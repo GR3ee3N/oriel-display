@@ -190,8 +190,8 @@ pub fn started() {
 }
 
 pub fn set_draw(draw: bool) {
-    DRAW.store(draw, Ordering::Release);
-    if draw {
+    let was = DRAW.swap(draw, Ordering::AcqRel);
+    if draw || was {
         surface::redraw();
     }
     update_shown();

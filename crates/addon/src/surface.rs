@@ -142,7 +142,12 @@ impl Renderer for Page {
         }
         with(|s| {
             s.retire();
-            windows::drawing() && s.dirty()
+            if windows::drawing() {
+                s.dirty()
+            } else {
+                // Mark dirty once after draw(false) so Kodi clears the overlay.
+                !windows::unloading() && std::mem::take(&mut s.redraw)
+            }
         })
     }
 
@@ -556,5 +561,30 @@ impl Surface {
             self.stats.gpu(ns);
             self.query_read += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hiding_marks_dirty_once_to_clear_overlay() {
+        windows::reset();
+        let mut page = Page::new(Which::Player);
+        // Consume initial redraw while drawing is enabled.
+        assert!(page.dirty());
+        assert!(!page.dirty());
+
+        // Switching draw off triggers one dirty frame so Kodi clears the overlay.
+        windows::set_draw(false);
+        assert!(page.dirty());
+        assert!(!page.dirty());
+
+        // Repeated draw(false) stays clean.
+        windows::set_draw(false);
+        assert!(!page.dirty());
+
+        windows::reset();
     }
 }
