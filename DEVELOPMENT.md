@@ -1,21 +1,21 @@
 # Developing Oriel display
 
-Oriel display (`vfs.oriel.display`) is a binary Kodi VFS add-on written in Rust that draws frames from an external renderer inside Kodi's GUI on CoreELEC. It doesn't care what renders the frames. Any process that writes into dma-bufs & speaks its socket protocol can drive it, from Flutter's Impeller and WPE WebKit to a custom GL or Vulkan renderer.
+Oriel display (`vfs.oriel.display`) is a binary Kodi VFS add-on written in Rust. It draws dma-buf frames from any process that speaks its socket protocol.
 
-Two Kodi windows hold a `renderaddon` control sharing one imported surface: `browse` draws frames over black & centers an optional startup mark until the client reports its first frame, and `player` overlays frames on Kodi's fullscreen video. Two abstract Linux `SOCK_SEQPACKET` sockets connect the add-on to its clients: `oriel-display` receives dma-buf imports & frame submissions from the renderer, and `oriel-display-control` lets an app's Kodi side open or close windows & receive remote actions. [docs/protocol.md](docs/protocol.md) specifies both protocols.
+Its Kodi windows share one imported surface through a `renderaddon` control: `browse` draws frames over black & centers an optional startup mark until the client reports its first frame, and `player` overlays frames on Kodi's fullscreen video. Two abstract Linux `SOCK_SEQPACKET` sockets connect the add-on to its clients: `oriel-display` receives dma-buf imports & frame submissions from the renderer, and `oriel-display-control` lets an app's Kodi side open or close windows & receive remote actions. [docs/protocol.md](docs/protocol.md) specifies both protocols.
 
 ## Layout
 
-One Cargo workspace in `Cargo.toml`, plus Kodi skin files & build scripts:
+One Cargo workspace, plus Kodi skin files & build scripts:
 
 - `crates/addon`: the display implementation (`libvfs_oriel_display.so`). `lib.rs` registers Kodi hooks & `orieldisplay://` debug URLs, `windows.rs` manages the `browse` & `player` windows and remote key routing, `surface.rs` & `gl.rs` import dma-bufs as EGLImages and draw them in Kodi's GL context, `producer.rs` & `book.rs` serve the producer socket & track frame replies, `control.rs` serves JSON control packets, `sockets.rs` handles abstract `SOCK_SEQPACKET` listeners, `pacing.rs` paces `browse` frames against DRM vblank, `stats.rs` logs 10 s frame stats & `kodi.rs` wraps Kodi's C callbacks.
 - `crates/loader`: the thin library Kodi loads as `vfs.oriel.display.so`. Kodi window callbacks can outlive add-on unload, so the loader opens `lib/oriel-display-<build>.so` with `RTLD_NODELETE` & forwards `ADDON_Create`, `ADDON_GetTypeVersion` and `ADDON_GetTypeMinVersion`. Each build gets a 12-character SHA-256 suffix so updates load fresh code without colliding with a previously mapped library.
 - `crates/protocol`: `#![no_std]` crate (`oriel-display-protocol`) defining the 64-byte producer wire format, socket names & protocol versions.
 - `crates/kodi-sys`: bindgen bindings to CoreELEC's Kodi add-on dev-kit headers (`wrapper.h`, `src/bindings.rs`).
-- `addon/`: `addon.xml` template & the 1080i skin XML files for the `browse` and `player` windows.
-- `build/`: Dockerfile, container wrapper, dev-kit downloader, compiler, library checker, staging & release packager, plus `versions.env` and `box.env`.
-- `tools/`: host entry points (`check.sh`, `build.sh`, `bindgen.sh`, `deploy.sh`, `release.sh`) & box helpers (`control.py`, `enable.py`).
-- `tests/`: Python unit tests checking the protocol spec against `crates/protocol`, standalone protocol packaging, `addon.xml` staging & library validation.
+- `addon/`: `addon.xml` template & the windows' 1080i skin XML.
+- `build/`: the scripts that run in the build container, plus the pins in `versions.env` & the box's library limits in `box.env`.
+- `tools/`: the commands you run, and the box helpers `control.py` & `enable.py`.
+- `tests/`: Python unit tests for the protocol spec, packaging, staging & library checks.
 
 ## Build
 
@@ -32,13 +32,7 @@ Before compiling, `build/compile.sh` regenerates bindings from the pinned dev-ki
 
 The build stages the add-on in `.cache/runtime/vfs.oriel.display/` & a standalone `oriel-display-protocol` crate in `.cache/runtime/protocol/`. Set `DISPLAY_DEV` to that staged protocol folder when building [Oriel](https://github.com/GR3ee3N/Oriel) (or another producer) against local display changes.
 
-Run the checks before committing:
-
-```sh
-tools/check.sh
-```
-
-Everything runs inside the build container: ShellCheck over `tools/*.sh` & `build/*.sh`, the Python unit tests in `tests/`, `cargo fmt --all --check`, `cargo clippy` with `-D warnings` & `cargo test` across the workspace. Rendering, vblank pacing & Kodi window behavior need testing on a box.
+Run `tools/check.sh` before committing. It runs ShellCheck, the Python unit tests, `cargo fmt`, Clippy & `cargo test` in the build container. Rendering, vblank pacing & Kodi window behavior need testing on a box.
 
 `VERSION` in `build/versions.env` sets the add-on & release version.
 
@@ -50,7 +44,7 @@ Bump `VERSION` in `build/versions.env` & commit. From a clean working tree, with
 tools/release.sh "Release notes"
 ```
 
-The script archives the committed tree, runs `build/check.sh` & `build/compile.sh` inside the container, vendors Cargo dependencies, and packages `.cache/release/files/`: `vfs.oriel.display-<version>.zip`, `oriel-display-<version>-protocol.tar.xz`, `oriel-display-<version>-sources.tar.xz`, `addons.xml` for Kodi's repository add-on & SHA-256 checksums for each file. Then it tags `v<version>` & creates a draft GitHub release; publishing it on GitHub releases it.
+The script checks & builds the committed tree, vendors Cargo dependencies, and packages `.cache/release/files/`: `vfs.oriel.display-<version>.zip`, `oriel-display-<version>-protocol.tar.xz`, `oriel-display-<version>-sources.tar.xz`, `addons.xml` for Kodi's repository add-on & SHA-256 checksums for each file. Then it tags `v<version>` & drafts a GitHub release. Kodi sees it once you publish the draft.
 
 ## Run on a box
 
@@ -66,7 +60,7 @@ On the box, `tools/control.py` drives the control socket directly for window & k
 python3 tools/control.py open-browse wait=5 close-browse wait=1
 ```
 
-Because `vfs.oriel.display` registers as a `kodi.vfs` handler for `orieldisplay://`, Kodi loads it at startup & exposes four runtime switches through Python `xbmcvfs.exists` or JSON-RPC `Files.GetFileDetails` (include a trailing path component such as `/go` so Kodi treats it as a file request):
+Requesting an `orieldisplay://` file through Python's `xbmcvfs.exists` or JSON-RPC's `Files.GetFileDetails` flips a debug switch. Keep the trailing `/go`, so Kodi treats it as a file:
 
 - `orieldisplay://pattern-1/go` / `pattern-0/go`: draw a built-in test pattern or producer frames.
 - `orieldisplay://dirty-1/go` / `dirty-0/go`: redraw every GUI frame or only when a frame updates.
