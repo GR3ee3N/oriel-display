@@ -3,7 +3,8 @@
 
 Print each response from the add-on:
 
-    control.py open-browse[=MARK] | open-player | close-browse | close-player
+    control.py open-browse[=MARK] | open-player | open-pip[=X,Y,W,H]
+               | close-browse | close-player | close-pip
                | started | draw-on | draw-off | wait=SECONDS ...
 
 Example: control.py open-browse wait=5 close-browse wait=1
@@ -31,15 +32,22 @@ def main():
         if name == "wait":
             print_events(sock, float(value))
             continue
-        message = {
-            "open-browse": {"open": "browse", "mark": value or None},
-            "open-player": {"open": "player"},
-            "close-browse": {"close": "browse"},
-            "close-player": {"close": "player"},
-            "started": {"started": True},
-            "draw-on": {"draw": True},
-            "draw-off": {"draw": False},
-        }.get(name)
+        if name == "open-pip":
+            parts = [int(p) for p in (value or "120,96,640,360").split(",")]
+            if len(parts) != 4:
+                sys.exit("open-pip expects X,Y,W,H")
+            message = {"open": "pip", "video": {"x": parts[0], "y": parts[1], "width": parts[2], "height": parts[3]}}
+        else:
+            message = {
+                "open-browse": {"open": "browse", "mark": value or None},
+                "open-player": {"open": "player"},
+                "close-browse": {"close": "browse"},
+                "close-player": {"close": "player"},
+                "close-pip": {"close": "pip"},
+                "started": {"started": True},
+                "draw-on": {"draw": True},
+                "draw-off": {"draw": False},
+            }.get(name)
         if message is None:
             sys.exit(f"unknown step {step}")
         send(sock, message)

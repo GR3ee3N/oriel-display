@@ -11,18 +11,48 @@ use crate::producer;
 use crate::surface::{self, Page};
 use kodi_sys as sys;
 use serde_json::json;
+use std::fs;
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Shared renderaddon control id in both skin XML files.
+/// Shared renderaddon control id in all skin XML files.
 const CONTROL: i32 = 10;
+
+/// Fixed 1920×1080 GUI canvas dimensions used by Kodi's 1080i skin coordinate system.
+pub const CANVAS_WIDTH: u32 = 1920;
+pub const CANVAS_HEIGHT: u32 = 1080;
+
+/// Client-specified rectangle for Kodi's scaled video window on the 1920×1080 canvas.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VideoRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl VideoRect {
+    pub fn new(x: u32, y: u32, width: u32, height: u32) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("video width and height must be positive".into());
+        }
+        let right = x.checked_add(width).ok_or("video rect overflows")?;
+        let bottom = y.checked_add(height).ok_or("video rect overflows")?;
+        if right > CANVAS_WIDTH || bottom > CANVAS_HEIGHT {
+            return Err(format!("video rect must fit within {CANVAS_WIDTH}x{CANVAS_HEIGHT}"));
+        }
+        Ok(Self { x, y, width, height })
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Which {
     Browse,
     Player,
+    Pip,
 }
 
 impl Which {
@@ -30,6 +60,7 @@ impl Which {
         match self {
             Which::Browse => "browse",
             Which::Player => "player",
+            Which::Pip => "pip",
         }
     }
 
@@ -41,31 +72,35 @@ impl Which {
         match self {
             Which::Browse => "oriel-display-browse.xml",
             Which::Player => "oriel-display-player.xml",
+            Which::Pip => "oriel-display-pip.xml",
         }
     }
 
-    /// Player uses a dialog over fullscreen video; browse uses a standalone
-    /// window that Kodi leaves when playback starts.
+    /// Player uses a dialog over fullscreen video; browse and pip use
+    /// standalone windows.
     fn dialog(self) -> bool {
         self == Which::Player
     }
 }
 
 struct State {
-    windows: [Option<Window>; 2],
-    open: [bool; 2],
+    windows: [Option<Window>; 3],
+    open: [bool; 3],
     /// Kodi window ids reported during the most recent opening.
-    ids: [i32; 2],
+    ids: [i32; 3],
+    /// Video rectangle baked into the current pip window's XML.
+    pip_rect: Option<VideoRect>,
 }
 
 impl State {
     const fn new() -> State {
-        State { windows: [None, None], open: [false, false], ids: [-1, -1] }
+        State { windows: [None, None, None], open: [false, false, false], ids: [-1, -1, -1], pip_rect: None }
     }
 }
 
 static STATE: Mutex<State> = Mutex::new(State::new());
 static DRAW: AtomicBool = AtomicBool::new(true);
+static PIP_PLAYBACK_KEYS: AtomicBool = AtomicBool::new(false);
 static UNLOADING: AtomicBool = AtomicBool::new(false);
 /// Request repeated GUI-thread closure attempts; CLOSED signals completion.
 static CLOSE_REQUEST: AtomicBool = AtomicBool::new(false);
@@ -105,7 +140,12 @@ const PLAYER_KEYS: &[u32] = &[
 
 /// Return true to consume the Kodi action; report every action to the client regardless.
 fn consumed(which: Which, action: u32) -> bool {
-    if which == Which::Player && PLAYER_KEYS.contains(&action) {
+    consumed_with(which, action, PIP_PLAYBACK_KEYS.load(Ordering::Acquire))
+}
+
+fn consumed_with(which: Which, action: u32, pip_playback_keys: bool) -> bool {
+    let pass_playback = which == Which::Player || (which == Which::Pip && pip_playback_keys);
+    if pass_playback && PLAYER_KEYS.contains(&action) {
         return false;
     }
     PAGE_KEYS.iter().any(|keys| keys.contains(&action))
@@ -125,6 +165,7 @@ pub fn reset() {
         window.abandon();
     }
     DRAW.store(true, Ordering::Release);
+    PIP_PLAYBACK_KEYS.store(false, Ordering::Release);
     UNLOADING.store(false, Ordering::Release);
     CLOSE_REQUEST.store(false, Ordering::Release);
 }
@@ -143,7 +184,50 @@ fn update_shown() {
     producer::set_shown(open && drawing());
 }
 
-/// Create the window on first use and request that Kodi show it.
+/// Render the standalone PiP skin XML with Kodi's videowindow at [rect]. The
+/// videowindow clears its rectangle, so frames come after it to draw over the video.
+fn render_pip_xml(rect: VideoRect) -> String {
+    let VideoRect { x, y, width, height } = rect;
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<window>
+  <controls>
+    <control type="image">
+      <left>0</left><top>0</top><width>{CANVAS_WIDTH}</width><height>{CANVAS_HEIGHT}</height>
+      <texture colordiffuse="FF000000">$INFO[Window.Property(white)]</texture>
+      <visible>!Player.HasVideo</visible>
+    </control>
+    <control type="image">
+      <left>0</left><top>0</top><width>1</width><height>1</height>
+      <texture colordiffuse="00FFFFFF">$INFO[Window.Property(white)]</texture>
+      <visible>Player.HasVideo</visible>
+    </control>
+    <control type="videowindow" id="100">
+      <left>{x}</left><top>{y}</top><width>{width}</width><height>{height}</height>
+      <visible>Player.HasVideo</visible>
+    </control>
+    <control type="renderaddon" id="{CONTROL}">
+      <left>0</left><top>0</top><width>{CANVAS_WIDTH}</width><height>{CANVAS_HEIGHT}</height>
+    </control>
+  </controls>
+</window>
+"#
+    )
+}
+
+fn write_pip_xml(rect: VideoRect) -> Result<(), String> {
+    let base = kodi::addon_path().ok_or("add-on path is unavailable")?;
+    let dir = PathBuf::from(base).join("resources/skins/Default/1080i");
+    let target = dir.join(Which::Pip.xml());
+    let temp = dir.join("oriel-display-pip.xml.tmp");
+    fs::write(&temp, render_pip_xml(rect)).map_err(|e| format!("cannot write pip skin XML: {e}"))?;
+    fs::rename(&temp, &target).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        format!("cannot install pip skin XML: {e}")
+    })
+}
+
+/// Create the browse or player window on first use and request that Kodi show it.
 pub fn open(which: Which, mark: Option<&str>) -> Result<(), String> {
     let exists = state().windows[which.index()].is_some();
     if !exists {
@@ -163,6 +247,42 @@ pub fn open(which: Which, mark: Option<&str>) -> Result<(), String> {
         window.set_property("started", "");
     }
     info!("oriel-display: opening the {} window", which.name());
+    window.show();
+    Ok(())
+}
+
+/// Create or reuse the standalone PiP window for [rect] and request that Kodi show it.
+pub fn open_pip(rect: VideoRect, playback_keys: bool) -> Result<(), String> {
+    PIP_PLAYBACK_KEYS.store(playback_keys, Ordering::Release);
+    let reuse = {
+        let s = state();
+        let idx = Which::Pip.index();
+        s.windows[idx].is_some() && s.pip_rect == Some(rect)
+    };
+    if !reuse {
+        write_pip_xml(rect)?;
+        let old = {
+            let mut s = state();
+            s.pip_rect = None;
+            s.windows[Which::Pip.index()].take()
+        };
+        // Drop any previous Kodi window outside STATE so its GUI-lock destroy cannot deadlock.
+        // Drop it before showing the replacement so Kodi restores the underlying window first
+        // and the new PiP window records that window as its return target.
+        drop(old);
+        let window = Window::new(Which::Pip.xml(), false, Box::new(Events::new(Which::Pip)))
+            .ok_or("cannot create the pip window")?;
+        if let Some(path) = kodi::addon_path() {
+            window.window_ref().set_property("white", &format!("{path}/resources/skins/Default/media/white.png"));
+        }
+        let mut s = state();
+        s.windows[Which::Pip.index()] = Some(window);
+        s.pip_rect = Some(rect);
+    }
+    let Some(window) = state().windows[Which::Pip.index()].as_ref().map(Window::window_ref) else {
+        return Err("the pip window disappeared".into());
+    };
+    info!("oriel-display: opening the pip window ({}x{} at {},{})", rect.width, rect.height, rect.x, rect.y);
     window.show();
     Ok(())
 }
@@ -224,7 +344,7 @@ pub fn on_gui_thread() {
         (Vec::new(), None)
     } else {
         let state = state();
-        let windows = [Which::Player, Which::Browse]
+        let windows = [Which::Player, Which::Pip, Which::Browse]
             .into_iter()
             .filter(|w| state.open[w.index()])
             .filter_map(|w| state.windows[w.index()].as_ref().map(|window| (w, window.window_ref())))
@@ -358,5 +478,29 @@ mod tests {
         assert!(consumed(Which::Player, sys::ADDON_ACTION_REMOTE_0));
         assert!(!consumed(Which::Browse, sys::ADDON_ACTION_BUILT_IN_FUNCTION));
         assert!(!consumed(Which::Browse, sys::ADDON_ACTION_VOLUME_UP));
+        assert!(consumed_with(Which::Pip, sys::ADDON_ACTION_MOVE_UP, false));
+        assert!(consumed_with(Which::Pip, sys::ADDON_ACTION_NAV_BACK, false));
+        assert!(consumed_with(Which::Pip, sys::ADDON_ACTION_PLAYER_PLAYPAUSE, false));
+        assert!(consumed_with(Which::Pip, sys::ADDON_ACTION_STOP, false));
+        assert!(!consumed_with(Which::Pip, sys::ADDON_ACTION_PLAYER_PLAYPAUSE, true));
+        assert!(!consumed_with(Which::Pip, sys::ADDON_ACTION_STOP, true));
+        assert!(consumed_with(Which::Pip, sys::ADDON_ACTION_MOVE_UP, true));
+    }
+
+    #[test]
+    fn video_rect_validates_canvas_bounds_and_renders_pip_xml() {
+        assert!(VideoRect::new(0, 0, 1920, 1080).is_ok());
+        assert!(VideoRect::new(120, 96, 640, 360).is_ok());
+        assert!(VideoRect::new(0, 0, 0, 360).is_err());
+        assert!(VideoRect::new(0, 0, 640, 0).is_err());
+        assert!(VideoRect::new(1500, 0, 500, 360).is_err());
+        assert!(VideoRect::new(0, 900, 640, 200).is_err());
+        assert!(VideoRect::new(u32::MAX, 0, 1, 1).is_err());
+
+        let xml = render_pip_xml(VideoRect::new(200, 150, 480, 270).unwrap());
+        assert!(xml.contains("<left>200</left><top>150</top><width>480</width><height>270</height>"));
+        let render_pos = xml.find("type=\"renderaddon\"").unwrap();
+        let video_pos = xml.find("type=\"videowindow\"").unwrap();
+        assert!(video_pos < render_pos);
     }
 }

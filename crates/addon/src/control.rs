@@ -4,7 +4,7 @@
 
 use crate::kodi::error;
 use crate::sockets::{self, Protocol, Server};
-use crate::windows::{self, Which};
+use crate::windows::{self, VideoRect, Which};
 use oriel_display_protocol as protocol;
 use serde_json::{Value, json};
 use std::os::fd::{AsRawFd, RawFd};
@@ -76,13 +76,38 @@ fn which(name: Option<&Value>) -> Result<Which, String> {
     match name.and_then(Value::as_str) {
         Some("browse") => Ok(Which::Browse),
         Some("player") => Ok(Which::Player),
+        Some("pip") => Ok(Which::Pip),
         other => Err(format!("unknown window {other:?}")),
+    }
+}
+
+fn coord(object: &serde_json::Map<String, Value>, field: &str) -> Result<u32, String> {
+    let value = object.get(field).ok_or_else(|| format!("video.{field} is required"))?;
+    let n = value.as_u64().ok_or_else(|| format!("video.{field} must be a non-negative integer"))?;
+    u32::try_from(n).map_err(|_| format!("video.{field} is out of range"))
+}
+
+fn video_rect(message: &Value) -> Result<VideoRect, String> {
+    let object = message
+        .get("video")
+        .and_then(Value::as_object)
+        .ok_or("pip requires a video object with x, y, width and height")?;
+    VideoRect::new(coord(object, "x")?, coord(object, "y")?, coord(object, "width")?, coord(object, "height")?)
+}
+
+fn playback_keys(message: &Value) -> Result<bool, String> {
+    match message.get("playback_keys") {
+        None | Some(Value::Null) => Ok(false),
+        Some(value) => value.as_bool().ok_or_else(|| "playback_keys must be true or false".into()),
     }
 }
 
 fn handle(message: &Value) -> Result<(), String> {
     if let Some(name) = message.get("open") {
-        windows::open(which(Some(name))?, message.get("mark").and_then(Value::as_str))?;
+        match which(Some(name))? {
+            Which::Pip => windows::open_pip(video_rect(message)?, playback_keys(message)?)?,
+            other => windows::open(other, message.get("mark").and_then(Value::as_str))?,
+        }
     } else if let Some(name) = message.get("close") {
         windows::close(which(Some(name))?);
     } else if message.get("started").is_some() {
@@ -93,4 +118,27 @@ fn handle(message: &Value) -> Result<(), String> {
         return Err("unknown message".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pip_video_rect_and_playback_keys() {
+        let valid = json!({"open": "pip", "video": {"x": 120, "y": 96, "width": 640, "height": 360}});
+        assert_eq!(video_rect(&valid).unwrap(), VideoRect { x: 120, y: 96, width: 640, height: 360 });
+        assert!(!playback_keys(&valid).unwrap());
+
+        let with_keys =
+            json!({"open": "pip", "video": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "playback_keys": true});
+        assert!(playback_keys(&with_keys).unwrap());
+
+        assert!(video_rect(&json!({"open": "pip"})).is_err());
+        assert!(video_rect(&json!({"open": "pip", "video": {"x": -1, "y": 0, "width": 640, "height": 360}})).is_err());
+        assert!(
+            video_rect(&json!({"open": "pip", "video": {"x": 1400, "y": 0, "width": 640, "height": 360}})).is_err()
+        );
+        assert!(playback_keys(&json!({"open": "pip", "playback_keys": "yes"})).is_err());
+    }
 }

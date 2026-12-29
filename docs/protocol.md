@@ -81,7 +81,8 @@ To the add-on:
 | `{"hello": 1}` | Begin the handshake with the control protocol version. |
 | `{"open": "browse", "mark": PATH}` | Show the standalone browse window with frames drawn over black. Centre the optional image at `PATH` until `started`. Kodi leaves this window when playback starts. |
 | `{"open": "player"}` | Show frames in a dialog over Kodi's fullscreen video. |
-| `{"close": "browse"}`, `{"close": "player"}` | Close the named window. |
+| `{"open": "pip", "video": {"x": X, "y": Y, "width": W, "height": H}, "playback_keys": BOOL}` | Show frames in a standalone window with Kodi's playing video scaled into the given rectangle on the 1920×1080 canvas. Frames draw over the video; keep the rectangle transparent wherever it should show. Close `player` first so no modal dialog blocks window activation. Optional `playback_keys` (default `false`) lets playback keys also reach Kodi as in `player`. |
+| `{"close": "browse"}`, `{"close": "player"}`, `{"close": "pip"}` | Close the named window. |
 | `{"started": true}` | Hide the startup mark after the producer renders its first frame. |
 | `{"draw": false}`, `{"draw": true}` | Suspend or resume frame drawing, such as while a Kodi dialog is open. Each client starts with drawing on. |
 
@@ -94,7 +95,7 @@ From the add-on:
 | `{"error": WHY, "message": MESSAGE}` | Report an unhandled message and its rejection reason. |
 | `{"window": "browse", "id": ID, "state": "opened"}` | Report an opened window with its Kodi window id. |
 | `{"window": "browse", "state": "closed"}` | Report window closure requested by the client or Kodi. |
-| `{"key": ACTION, "t": SECONDS, "kodi": BOOL}` | Report a Kodi action id, `CLOCK_MONOTONIC` timestamp and whether Kodi also handles it. Navigation and app keys go only to the client (`kodi: false`), except playback keys in the player dialog. Those playback keys and global actions such as volume and screenshots also reach Kodi (`kodi: true`). |
+| `{"key": ACTION, "t": SECONDS, "kodi": BOOL}` | Report a Kodi action id, `CLOCK_MONOTONIC` timestamp and whether Kodi also handles it. Navigation and app keys go only to the client (`kodi: false`), except playback keys in the player dialog (and in `pip` when `playback_keys` is true). Those playback keys and global actions such as volume and screenshots also reach Kodi (`kodi: true`). |
 | `{"gone": true}` | Report add-on unload after requesting window closure. |
 
 Control disconnection schedules window closure on Kodi's GUI thread,

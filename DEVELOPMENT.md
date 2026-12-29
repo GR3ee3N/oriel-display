@@ -2,17 +2,17 @@
 
 Oriel display (`vfs.oriel.display`) is a binary Kodi VFS add-on written in Rust. It draws dma-buf frames from any process that speaks its socket protocol.
 
-Its Kodi windows share one imported surface through a `renderaddon` control: `browse` draws frames over black & centers an optional startup mark until the client reports its first frame, and `player` overlays frames on Kodi's fullscreen video. Two abstract Linux `SOCK_SEQPACKET` sockets connect the add-on to its clients: `oriel-display` receives dma-buf imports & frame submissions from the renderer, and `oriel-display-control` lets an app's Kodi side open or close windows & receive remote actions. [docs/protocol.md](docs/protocol.md) specifies both protocols.
+Its Kodi windows share one imported surface through a `renderaddon` control: `browse` draws frames over black & centers an optional startup mark until the client reports its first frame, `player` overlays frames on Kodi's fullscreen video, and `pip` draws frames around & over a video scaled into a rectangle the client picks. Two abstract Linux `SOCK_SEQPACKET` sockets connect the add-on to its clients: `oriel-display` receives dma-buf imports & frame submissions from the renderer, and `oriel-display-control` lets an app's Kodi side open or close windows & receive remote actions. [docs/protocol.md](docs/protocol.md) specifies both protocols.
 
 ## Layout
 
 One Cargo workspace, plus Kodi skin files & build scripts:
 
-- `crates/addon`: the display implementation (`libvfs_oriel_display.so`). `lib.rs` registers Kodi hooks & `orieldisplay://` debug URLs, `windows.rs` manages the `browse` & `player` windows and remote key routing, `surface.rs` & `gl.rs` import dma-bufs as EGLImages and draw them in Kodi's GL context, `producer.rs` & `book.rs` serve the producer socket & track frame replies, `control.rs` serves JSON control packets, `sockets.rs` handles abstract `SOCK_SEQPACKET` listeners, `pacing.rs` paces `browse` frames against DRM vblank, `stats.rs` logs 10 s frame stats & `kodi.rs` wraps Kodi's C callbacks.
+- `crates/addon`: the display implementation (`libvfs_oriel_display.so`). `lib.rs` registers Kodi hooks & `orieldisplay://` debug URLs, `windows.rs` manages the `browse`, `player` & `pip` windows and remote key routing, `surface.rs` & `gl.rs` import dma-bufs as EGLImages and draw them in Kodi's GL context, `producer.rs` & `book.rs` serve the producer socket & track frame replies, `control.rs` serves JSON control packets, `sockets.rs` handles abstract `SOCK_SEQPACKET` listeners, `pacing.rs` paces `browse` frames against DRM vblank, `stats.rs` logs 10 s frame stats & `kodi.rs` wraps Kodi's C callbacks.
 - `crates/loader`: the thin library Kodi loads as `vfs.oriel.display.so`. Kodi window callbacks can outlive add-on unload, so the loader opens `lib/oriel-display-<build>.so` with `RTLD_NODELETE` & forwards `ADDON_Create`, `ADDON_GetTypeVersion` and `ADDON_GetTypeMinVersion`. Each build gets a 12-character SHA-256 suffix so updates load fresh code without colliding with a previously mapped library.
 - `crates/protocol`: `#![no_std]` crate (`oriel-display-protocol`) defining the 64-byte producer wire format, socket names & protocol versions.
 - `crates/kodi-sys`: bindgen bindings to CoreELEC's Kodi add-on dev-kit headers (`wrapper.h`, `src/bindings.rs`).
-- `addon/`: `addon.xml` template & the windows' 1080i skin XML.
+- `addon/`: `addon.xml` template & the 1080i skin XML for `browse` & `player`; `windows.rs` writes the `pip` XML on the box.
 - `build/`: the scripts that run in the build container, plus the pins in `versions.env` & the box's library limits in `box.env`.
 - `tools/`: the commands you run, and the box helpers `control.py` & `enable.py`.
 - `tests/`: Python unit tests for the protocol spec, packaging, staging & library checks.
