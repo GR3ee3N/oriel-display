@@ -82,7 +82,7 @@ fn which(name: Option<&Value>) -> Result<Which, String> {
 
 fn handle(message: &Value) -> Result<(), String> {
     if let Some(name) = message.get("open") {
-        windows::open(which(Some(name))?, message.get("mark").and_then(Value::as_str));
+        windows::open(which(Some(name))?, message.get("mark").and_then(Value::as_str))?;
     } else if let Some(name) = message.get("close") {
         windows::close(which(Some(name))?);
     } else if message.get("started").is_some() {

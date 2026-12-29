@@ -144,26 +144,27 @@ fn update_shown() {
 }
 
 /// Create the window on first use and request that Kodi show it.
-pub fn open(which: Which, mark: Option<&str>) {
+pub fn open(which: Which, mark: Option<&str>) -> Result<(), String> {
     let exists = state().windows[which.index()].is_some();
     if !exists {
-        let Some(window) = Window::new(which.xml(), which.dialog(), Box::new(Events::new(which))) else {
-            kodi::error!("oriel-display: cannot create the {} window", which.name());
-            return;
-        };
+        let window = Window::new(which.xml(), which.dialog(), Box::new(Events::new(which)))
+            .ok_or_else(|| format!("cannot create the {} window", which.name()))?;
         // Use absolute media paths because Kodi window lookup does not resolve add-on assets.
         if let Some(path) = kodi::addon_path() {
             window.window_ref().set_property("white", &format!("{path}/resources/skins/Default/media/white.png"));
         }
         state().windows[which.index()] = Some(window);
     }
-    let Some(window) = state().windows[which.index()].as_ref().map(Window::window_ref) else { return };
+    let Some(window) = state().windows[which.index()].as_ref().map(Window::window_ref) else {
+        return Err(format!("the {} window disappeared", which.name()));
+    };
     if which == Which::Browse {
         window.set_property("mark", mark.unwrap_or(""));
         window.set_property("started", "");
     }
     info!("oriel-display: opening the {} window", which.name());
     window.show();
+    Ok(())
 }
 
 pub fn close(which: Which) {
